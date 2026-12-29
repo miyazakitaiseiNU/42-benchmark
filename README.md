@@ -19,13 +19,11 @@ The project name `42-benchmark` produces `https://42-benchmark.pages.dev` if tha
    npx wrangler@latest d1 create 42-benchmark-ranking
    ```
 
-3. Apply the schema and set the production submission-rate secret:
+3. Apply the database migrations:
 
    ```sh
    npx wrangler@latest d1 migrations apply 42-benchmark-ranking --remote
    ```
-
-   In the Cloudflare dashboard, open the Pages project, then **Settings → Variables and Secrets**. Add a production secret named `RATE_LIMIT_SECRET` with a randomly generated value of at least 32 characters.
 
 4. Deploy the site and API:
 
@@ -33,6 +31,6 @@ The project name `42-benchmark` produces `https://42-benchmark.pages.dev` if tha
    npx wrangler@latest pages deploy ./public --project-name=42-benchmark --project-directory=.
    ```
 
-For Git-connected deployments, set the build output directory to `public` and bind the D1 database as `DB` in the Pages project settings. Keep `RATE_LIMIT_SECRET` configured as a secret, not a plain-text variable.
+For Git-connected deployments, set the build output directory to `public` and bind the D1 database as `DB` in the Pages project settings.
 
-The ranking endpoint accepts only the fixed single (`N=20,000`, one thread) and multi (`N=20,000`) presets. It keeps the top 50 scores per mode, limits each IP to one submission every five minutes, and stores only a keyed hash of the IP for up to 24 hours to enforce that limit. CPU names and submitted scores are public. Scores are measured in the browser and are not tamper-proof.
+The ranking endpoint accepts only the fixed single (`N=20,000`, one thread) and multi (`N=20,000`) presets. It keeps the top 50 scores per mode. CPU names and submitted scores are public. Scores are measured in the browser and are not tamper-proof.

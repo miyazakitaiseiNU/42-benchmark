@@ -3,8 +3,6 @@ const MODES = {
   multi: { range: 20000, repetitions: 3 }
 };
 const MAX_BODY_BYTES = 4096;
-const RATE_LIMIT_MS = 5 * 60 * 1000;
-const RATE_LIMIT_RETENTION_MS = 24 * 60 * 60 * 1000;
 
 function jsonResponse(body, status = 200) {
   return new Response(JSON.stringify(body), {
@@ -82,27 +80,6 @@ function validateSubmission(data) {
   return { ...data, cpuName };
 }
 
-async function rateLimit(env, request) {
-  const ip = request.headers.get('CF-Connecting-IP');
-  if (!ip || !env.RATE_LIMIT_SECRET) return false;
-
-  const keyBytes = new TextEncoder().encode(`${env.RATE_LIMIT_SECRET}\u0000${ip}`);
-  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', keyBytes));
-  const key = Array.from(digest, byte => byte.toString(16).padStart(2, '0')).join('');
-  const now = Date.now();
-  await env.DB.prepare('DELETE FROM submission_limits WHERE last_submitted_at < ?')
-    .bind(now - RATE_LIMIT_RETENTION_MS)
-    .run();
-  const claim = await env.DB.prepare(`
-    INSERT INTO submission_limits (ip_hash, last_submitted_at)
-    VALUES (?, ?)
-    ON CONFLICT (ip_hash) DO UPDATE SET last_submitted_at = excluded.last_submitted_at
-    WHERE submission_limits.last_submitted_at <= ?
-    RETURNING ip_hash
-  `).bind(key, now, now - RATE_LIMIT_MS).first();
-  return claim !== null;
-}
-
 export async function onRequestGet({ request, env }) {
   if (!isSameOrigin(request, true)) return jsonResponse({ error: '同一オリジンからのみ利用できます。' }, 403);
   if (!env.DB) return jsonResponse({ error: 'ランキングDBが設定されていません。' }, 503);
@@ -135,13 +112,6 @@ export async function onRequestPost({ request, env }) {
     submission = validateSubmission(await readJson(request));
   } catch (error) {
     return jsonResponse({ error: error.message }, 400);
-  }
-
-  if (!env.RATE_LIMIT_SECRET) {
-    return jsonResponse({ error: '投稿制限の秘密鍵が設定されていません。' }, 503);
-  }
-  if (!await rateLimit(env, request)) {
-    return jsonResponse({ error: '投稿は5分に1回までです。' }, 429);
   }
 
   await env.DB.prepare(`
