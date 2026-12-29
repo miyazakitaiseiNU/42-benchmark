@@ -1,7 +1,7 @@
-const MODES = {
-  single: { range: 20000, repetitions: 3 },
-  multi: { range: 20000, repetitions: 3 }
-};
+const MODES = new Set(['single', 'multi']);
+const REPETITIONS = 3;
+const MIN_RANGE = 1;
+const MAX_RANGE = 50000;
 const MAX_BODY_BYTES = 4096;
 
 function jsonResponse(body, status = 200) {
@@ -52,16 +52,18 @@ function validateSubmission(data) {
   if (!data || typeof data !== 'object' || Array.isArray(data)) {
     throw new Error('送信データの形式が正しくありません。');
   }
-  const mode = Object.hasOwn(MODES, data.mode) ? MODES[data.mode] : null;
-  if (!mode) throw new Error('測定モードが正しくありません。');
+  if (!MODES.has(data.mode)) throw new Error('測定モードが正しくありません。');
 
   const cpuName = typeof data.cpuName === 'string' ? data.cpuName.trim() : '';
   const cpuLength = Array.from(cpuName).length;
   if (cpuLength < 1 || cpuLength > 80 || /[\u0000-\u001f\u007f-\u009f]/u.test(cpuName)) {
     throw new Error('CPU名は1～80文字で入力してください。');
   }
-  if (data.range !== mode.range || data.repetitions !== mode.repetitions) {
-    throw new Error('探索範囲または測定回数が固定設定と一致しません。');
+  if (!Number.isSafeInteger(data.range) || data.range < MIN_RANGE || data.range > MAX_RANGE) {
+    throw new Error(`探索範囲Nは${MIN_RANGE}～${MAX_RANGE}の整数で指定してください。`);
+  }
+  if (data.repetitions !== REPETITIONS) {
+    throw new Error(`測定回数は${REPETITIONS}回である必要があります。`);
   }
   if (!Number.isSafeInteger(data.threads) || data.threads < 1 || data.threads > 1024) {
     throw new Error('スレッド数が正しくありません。');
@@ -85,14 +87,18 @@ export async function onRequestGet({ request, env }) {
   if (!env.DB) return jsonResponse({ error: 'ランキングDBが設定されていません。' }, 503);
 
   const mode = new URL(request.url).searchParams.get('mode');
-  if (!Object.hasOwn(MODES, mode)) return jsonResponse({ error: 'ランキング種別が正しくありません。' }, 400);
+  const range = Number(new URL(request.url).searchParams.get('range'));
+  if (!MODES.has(mode)) return jsonResponse({ error: 'ランキング種別が正しくありません。' }, 400);
+  if (!Number.isSafeInteger(range) || range < MIN_RANGE || range > MAX_RANGE) {
+    return jsonResponse({ error: `探索範囲Nは${MIN_RANGE}～${MAX_RANGE}の整数で指定してください。` }, 400);
+  }
   const { results = [] } = await env.DB.prepare(`
     SELECT cpu_name, thread_count, average_rate, created_at
     FROM scores
     WHERE mode = ? AND range_n = ?
     ORDER BY average_rate DESC, created_at ASC, id ASC
     LIMIT 50
-  `).bind(mode, MODES[mode].range).all();
+  `).bind(mode, range).all();
   return jsonResponse({
     scores: results.map(score => ({
       cpuName: score.cpu_name,

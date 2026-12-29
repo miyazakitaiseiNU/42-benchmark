@@ -27,8 +27,10 @@ th{color:#b9c9dc}
 <p class="muted">x³ + y³ + z³ = 42　整数探索CPUベンチマーク</p>
 
 <fieldset>
-  <legend>固定ベンチマーク</legend>
-  <p>探索範囲と測定回数は固定です。マルチ測定の初期値にはブラウザーが報告する論理コア数を使います。ブラウザーによって少なく制限される場合は、スレッド数を手動で調整できます。</p>
+  <legend>ベンチマーク設定</legend>
+  <p>Nと測定回数を設定できます。探索範囲は±Nです。探索量はN²に比例するため、大きなNでは測定に時間がかかります。マルチ測定の初期スレッド数にはブラウザーが報告する論理コア数を使います。ブラウザーによって少なく制限される場合は、スレッド数を手動で調整できます。</p>
+  <label for="range-n">探索範囲 N（1～50,000）</label><br>
+  <input id="range-n" type="number" min="1" max="50000" step="1" inputmode="numeric" value="20000">
   <p id="hardware" class="muted"></p>
   <label for="thread-count">マルチ測定のスレッド数（1～256）</label><br>
   <input id="thread-count" type="number" min="1" max="256" step="1" inputmode="numeric">
@@ -58,8 +60,8 @@ th{color:#b9c9dc}
   <legend>オンラインランキング</legend>
   <label for="ranking-mode">ランキング種別</label>
   <select id="ranking-mode">
-    <option value="single">シングル N=20,000（1スレッド）</option>
-    <option value="multi">マルチ N=20,000</option>
+    <option value="single">シングル（1スレッド）</option>
+    <option value="multi">マルチ</option>
   </select>
   <button id="refresh-ranking">ランキングを更新</button>
   <p id="ranking-status" class="muted" aria-live="polite">読み込み中…</p>
@@ -163,6 +165,7 @@ const output = document.querySelector('#out');
 const historyBody = document.querySelector('#history');
 const historyNote = document.querySelector('#history-note');
 const hardware = document.querySelector('#hardware');
+const rangeInput = document.querySelector('#range-n');
 const threadCountInput = document.querySelector('#thread-count');
 const resetThreadCountButton = document.querySelector('#reset-thread-count');
 let workers = [];
@@ -320,9 +323,14 @@ function renderRanking(scores) {
 }
 
 async function refreshRanking() {
+  if (!rangeInput.reportValidity()) return;
   rankingStatus.textContent = 'ランキングを読み込み中…';
   try {
-    const response = await fetch(`/api/scores?mode=${encodeURIComponent(rankingModeSelect.value)}`, {
+    const params = new URLSearchParams({
+      mode: rankingModeSelect.value,
+      range: rangeInput.value
+    });
+    const response = await fetch(`/api/scores?${params}`, {
       headers: { Accept: 'application/json' }
     });
     const payload = await response.json();
@@ -330,8 +338,8 @@ async function refreshRanking() {
     if (!Array.isArray(payload.scores)) throw new Error('ランキングデータの形式が正しくありません。');
     renderRanking(payload.scores);
     rankingStatus.textContent = payload.scores.length
-      ? `上位${payload.scores.length}件を表示しています。`
-      : 'まだ登録がありません。';
+      ? `N=${formatInteger(rangeInput.value)}の上位${payload.scores.length}件を表示しています。`
+      : `N=${formatInteger(rangeInput.value)}のランキングにはまだ登録がありません。`;
   } catch (error) {
     rankingStatus.textContent = `ランキングを読み込めませんでした: ${error.message}`;
   }
@@ -365,6 +373,8 @@ async function submitLatestResult() {
     const payload = await response.json();
     if (!response.ok) throw new Error(payload.error || `HTTP ${response.status}`);
     rankingModeSelect.value = latestRecord.mode;
+    rangeInput.value = latestRecord.range;
+    rangeInput.oninput();
     rankingSubmitStatus.textContent = 'ランキングに登録しました。';
     await refreshRanking();
   } catch (error) {
@@ -377,6 +387,14 @@ document.querySelector('#export-json').onclick = () => downloadHistory('json');
 document.querySelector('#export-csv').onclick = () => downloadHistory('csv');
 document.querySelector('#refresh-ranking').onclick = refreshRanking;
 rankingModeSelect.onchange = refreshRanking;
+rangeInput.oninput = () => {
+  const range = Number(rangeInput.value);
+  if (Number.isSafeInteger(range) && range >= Number(rangeInput.min) && range <= Number(rangeInput.max)) {
+    singleRunButton.textContent = `シングル: N=${formatInteger(range)}・3回（1スレッド）`;
+    multiRunButton.textContent = `マルチ: N=${formatInteger(range)}・3回`;
+  }
+};
+rangeInput.onchange = refreshRanking;
 submitRankingButton.onclick = submitLatestResult;
 document.querySelector('#clear-history').onclick = () => {
   try {
@@ -434,7 +452,11 @@ async function runBenchmark({ mode, modeLabel, limit, threadCount, repetitions }
     const averageRate = rates.reduce((sum, rate) => sum + rate, 0) / rates.length;
     const fastestRate = Math.max(...rates);
     const slowestRate = Math.min(...rates);
-    const previous = history.find(record => record.mode === mode);
+    const previous = history.find(record =>
+      record.mode === mode &&
+      record.range === limit.toString() &&
+      record.threads === threadCount
+    );
     const comparison = previous && previous.averageRate > 0
       ? `\n前回比: ${((averageRate / previous.averageRate - 1) * 100).toFixed(1)}%`
       : '';
@@ -490,13 +512,17 @@ hardware.textContent = `ブラウザーの報告値: ${reportedThreads}。設定
 resetThreadCountButton.onclick = () => {
   threadCountInput.value = String(detectedThreads);
 };
-singleRunButton.onclick = () => runBenchmark({ mode: 'single', modeLabel: 'シングル', limit: 20000n, threadCount: 1, repetitions: 3 });
+rangeInput.oninput();
+singleRunButton.onclick = () => {
+  if (!rangeInput.reportValidity()) return;
+  runBenchmark({ mode: 'single', modeLabel: 'シングル', limit: BigInt(rangeInput.value), threadCount: 1, repetitions: 3 });
+};
 multiRunButton.onclick = () => {
-  if (!threadCountInput.reportValidity()) return;
+  if (!rangeInput.reportValidity() || !threadCountInput.reportValidity()) return;
   runBenchmark({
     mode: 'multi',
     modeLabel: 'マルチ',
-    limit: 20000n,
+    limit: BigInt(rangeInput.value),
     threadCount: Number(threadCountInput.value),
     repetitions: 3
   });
