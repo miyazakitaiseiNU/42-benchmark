@@ -9,9 +9,7 @@ body{max-width:900px;margin:2.5rem auto;padding:0 20px}
 h1{margin-bottom:.25rem}
 .muted{color:#aab8ca}
 fieldset{border:1px solid #405064;border-radius:8px;margin:1.5rem 0;padding:1rem}
-label{display:inline-flex;flex-direction:column;gap:.35rem;margin:0 .9rem .75rem 0}
-input,button{font:inherit;padding:.6rem .75rem;border-radius:5px;border:1px solid #66788c;background:#182535;color:inherit}
-input{min-width:8rem}
+button{font:inherit;padding:.6rem .75rem;border-radius:5px;border:1px solid #66788c;background:#182535;color:inherit}
 button{cursor:pointer}
 button:disabled{opacity:.55;cursor:not-allowed}
 button.primary{background:#1769aa;border-color:#3188ce}
@@ -22,27 +20,18 @@ table{width:100%;border-collapse:collapse;margin:1rem 0}
 th,td{text-align:left;padding:.6rem;border-bottom:1px solid #405064}
 th{color:#b9c9dc}
 .table-wrap{overflow-x:auto}
-.notice{color:#ffd27a}
-@media(max-width:600px){body{margin:1rem auto}label{width:100%;margin-right:0}input{width:100%;box-sizing:border-box}}
+@media(max-width:600px){body{margin:1rem auto}}
 </style>
 <h1>Sum of Three Cubes: 42</h1>
 <p class="muted">x³ + y³ + z³ = 42　整数探索CPUベンチマーク</p>
 
 <fieldset>
-  <legend>ベンチマーク設定</legend>
-  <label>探索範囲 ±N
-    <input id="range" type="text" inputmode="numeric" value="5000" autocomplete="off" spellcheck="false" aria-describedby="range-help">
-  </label>
-  <label>スレッド数
-    <input id="threads" type="number" value="1" min="1" max="64" step="1">
-  </label>
-  <label>測定回数
-    <input id="repetitions" type="number" value="3" min="1" max="20" step="1">
-  </label>
-  <p id="range-help" class="muted">正の整数を入力してください。範囲の数値上限はありません。大きい範囲ほど時間がかかります。</p>
+  <legend>固定ベンチマーク</legend>
+  <p>探索範囲と測定回数は固定です。マルチスレッドはブラウザーが報告する論理コア数を自動使用します。</p>
   <p id="hardware" class="muted"></p>
   <div class="actions">
-    <button id="run" class="primary">ベンチマーク開始</button>
+    <button id="single-run" class="primary">シングル: N=10,000・3回</button>
+    <button id="multi-run" class="primary">マルチ: N=20,000・3回（スレッド自動検出）</button>
     <button id="stop" disabled>停止</button>
     <button id="export-json">履歴をJSON出力</button>
     <button id="export-csv">履歴をCSV出力</button>
@@ -58,7 +47,7 @@ th{color:#b9c9dc}
   <p id="history-note" class="muted">このブラウザーに保存されます。</p>
   <div class="table-wrap">
     <table>
-      <thead><tr><th>日時</th><th>範囲 ±N</th><th>スレッド</th><th>平均速度</th><th>探索回数</th><th>解の数</th></tr></thead>
+      <thead><tr><th>日時</th><th>モード</th><th>範囲 ±N</th><th>スレッド</th><th>平均速度</th><th>探索回数</th><th>解の数</th></tr></thead>
       <tbody id="history"></tbody>
     </table>
   </div>
@@ -99,7 +88,7 @@ onmessage = ({ data }) => {
   const { limit, start, end, threadCount } = data;
   const count = 2n * limit + 1n;
   let cubeMap = null;
-  if (count <= 25000n / BigInt(threadCount)) {
+  if (count <= 1000000n / BigInt(threadCount)) {
     cubeMap = new Map();
     for (let z = -limit; z <= limit; z++) cubeMap.set(z * z * z, z);
   }
@@ -127,10 +116,9 @@ onmessage = ({ data }) => {
 `;
 
 const HISTORY_KEY = 'sum-cubes-42-benchmark-history-v1';
-const rangeInput = document.querySelector('#range');
-const threadsInput = document.querySelector('#threads');
-const repetitionsInput = document.querySelector('#repetitions');
-const runButton = document.querySelector('#run');
+const singleRunButton = document.querySelector('#single-run');
+const multiRunButton = document.querySelector('#multi-run');
+const runButtons = [singleRunButton, multiRunButton];
 const stopButton = document.querySelector('#stop');
 const progress = document.querySelector('#progress');
 const output = document.querySelector('#out');
@@ -159,6 +147,7 @@ function renderHistory() {
     const row = document.createElement('tr');
     const values = [
       new Date(record.timestamp).toLocaleString('ja-JP'),
+      record.mode || '旧設定',
       `±${record.range}`,
       String(record.threads),
       formatRate(record.averageRate),
@@ -182,11 +171,8 @@ function saveHistory(record) {
 }
 
 function setBusy(busy) {
-  runButton.disabled = busy;
+  runButtons.forEach(button => button.disabled = busy);
   stopButton.disabled = !busy;
-  rangeInput.disabled = busy;
-  threadsInput.disabled = busy;
-  repetitionsInput.disabled = busy;
 }
 
 function startSearch(limit, threadCount, workerUrl, onProgress) {
@@ -258,7 +244,7 @@ function downloadHistory(format) {
     mime = 'application/json';
     extension = 'json';
   } else {
-    const columns = ['timestamp', 'range', 'threads', 'repetitions', 'checks', 'matches', 'elapsedMs', 'averageRate', 'fastestRate', 'slowestRate', 'browser'];
+    const columns = ['timestamp', 'mode', 'range', 'threads', 'repetitions', 'checks', 'matches', 'elapsedMs', 'averageRate', 'fastestRate', 'slowestRate', 'browser'];
     const quote = value => `"${String(value).replaceAll('"', '""')}"`;
     content = [columns.join(','), ...history.map(record => columns.map(column => quote(record[column] ?? '')).join(','))].join('\n');
     mime = 'text/csv;charset=utf-8';
@@ -289,29 +275,8 @@ stopButton.onclick = () => {
   if (cancelSearch) cancelSearch();
 };
 
-runButton.onclick = async () => {
-  const rawLimit = rangeInput.value.trim();
-  const threadCount = Number(threadsInput.value);
-  const repetitions = Number(repetitionsInput.value);
-  if (!/^\d+$/.test(rawLimit) || BigInt(rawLimit) < 1n) {
-    output.textContent = '探索範囲には1以上の整数を入力してください。';
-    rangeInput.focus();
-    return;
-  }
-  if (!Number.isInteger(threadCount) || threadCount < 1 || threadCount > 64) {
-    output.textContent = 'スレッド数は1～64の整数を入力してください。';
-    threadsInput.focus();
-    return;
-  }
-  if (!Number.isInteger(repetitions) || repetitions < 1 || repetitions > 20) {
-    output.textContent = '測定回数は1～20の整数を入力してください。';
-    repetitionsInput.focus();
-    return;
-  }
-
-  const limit = BigInt(rawLimit);
+async function runBenchmark({ mode, limit, threadCount, repetitions }) {
   const count = 2n * limit + 1n;
-  const actualThreads = count < BigInt(threadCount) ? Number(count) : threadCount;
   const totalChecks = count * count * BigInt(repetitions);
   const rates = [];
   let allChecks = 0n;
@@ -321,14 +286,14 @@ runButton.onclick = async () => {
   let workerUrl;
   setBusy(true);
   progress.value = 0;
-  output.textContent = `準備中…\n範囲: ±${formatInteger(limit)}\nスレッド: ${actualThreads}\n測定回数: ${repetitions}`;
+  output.textContent = `準備中…\nモード: ${mode}\n範囲: ±${formatInteger(limit)}\nスレッド: ${threadCount}\n測定回数: ${repetitions}`;
 
   try {
     workerUrl = URL.createObjectURL(new Blob([workerCode], { type: 'text/javascript' }));
     for (let repetition = 1; repetition <= repetitions; repetition++) {
       const passStartedAt = performance.now();
       output.textContent = `測定 ${repetition}/${repetitions}\n${output.textContent.split('\n').slice(1, 4).join('\n')}`;
-      const result = await startSearch(limit, actualThreads, workerUrl, passChecks => {
+      const result = await startSearch(limit, threadCount, workerUrl, passChecks => {
         const completedChecks = allChecks + passChecks;
         progress.value = Number(completedChecks * 10000n / totalChecks) / 10000;
         const elapsed = (performance.now() - startedAt) / 1000;
@@ -349,14 +314,15 @@ runButton.onclick = async () => {
     const averageRate = rates.reduce((sum, rate) => sum + rate, 0) / rates.length;
     const fastestRate = Math.max(...rates);
     const slowestRate = Math.min(...rates);
-    const previous = history[0];
+    const previous = history.find(record => record.mode === mode);
     const comparison = previous && previous.averageRate > 0
       ? `\n前回比: ${((averageRate / previous.averageRate - 1) * 100).toFixed(1)}%`
       : '';
     const record = {
       timestamp: new Date().toISOString(),
+      mode,
       range: limit.toString(),
-      threads: actualThreads,
+      threads: threadCount,
       repetitions,
       checks: allChecks.toString(),
       matches: allMatches.toString(),
@@ -376,7 +342,7 @@ runButton.onclick = async () => {
       historyNote.textContent = `履歴を保存できませんでした: ${error.message}`;
     }
     progress.value = 1;
-    output.textContent = `完了\n範囲: ±${formatInteger(limit)}\nスレッド: ${actualThreads} / ${navigator.hardwareConcurrency || '不明'} 論理コア\n測定回数: ${repetitions}\n総探索回数: ${formatInteger(allChecks)}\n所要時間: ${formatDuration(elapsedMs)}\n平均スコア: ${formatRate(averageRate)}\n最高速度: ${formatRate(fastestRate)}\n最低速度: ${formatRate(slowestRate)}\n解の数: ${formatInteger(allMatches)}${comparison}\n履歴: ${saved ? '保存しました' : '保存できませんでした'}`;
+    output.textContent = `完了\nモード: ${mode}\n範囲: ±${formatInteger(limit)}\nスレッド: ${threadCount}\n測定回数: ${repetitions}\n総探索回数: ${formatInteger(allChecks)}\n所要時間: ${formatDuration(elapsedMs)}\n平均スコア: ${formatRate(averageRate)}\n最高速度: ${formatRate(fastestRate)}\n最低速度: ${formatRate(slowestRate)}\n解の数: ${formatInteger(allMatches)}${comparison}\n履歴: ${saved ? '保存しました' : '保存できませんでした'}`;
     if (lastSamples.length) {
       output.textContent += `\nサンプル解（x, y, z）:\n${lastSamples.map(solution => solution.join(', ')).join('\n')}`;
     }
@@ -389,9 +355,14 @@ runButton.onclick = async () => {
     cancelSearch = null;
     setBusy(false);
   }
-};
+}
 
-hardware.textContent = `このブラウザーが報告する論理コア数: ${navigator.hardwareConcurrency || '不明'}。スレッドは最大64まで指定できます。`;
+const detectedThreads = Number.isSafeInteger(navigator.hardwareConcurrency) && navigator.hardwareConcurrency > 0
+  ? navigator.hardwareConcurrency
+  : 1;
+hardware.textContent = `検出した論理コア数: ${detectedThreads}。マルチ測定ではこの数のスレッドを使います。`;
+singleRunButton.onclick = () => runBenchmark({ mode: 'シングル', limit: 10000n, threadCount: 1, repetitions: 3 });
+multiRunButton.onclick = () => runBenchmark({ mode: 'マルチ', limit: 20000n, threadCount: detectedThreads, repetitions: 3 });
 try {
   history = loadHistory();
   renderHistory();
