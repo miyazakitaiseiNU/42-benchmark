@@ -28,11 +28,14 @@ th{color:#b9c9dc}
 
 <fieldset>
   <legend>固定ベンチマーク</legend>
-  <p>探索範囲と測定回数は固定です。マルチスレッドはブラウザーが報告する論理コア数を自動使用します。</p>
+  <p>探索範囲と測定回数は固定です。マルチ測定の初期値にはブラウザーが報告する論理コア数を使います。ブラウザーによって少なく制限される場合は、スレッド数を手動で調整できます。</p>
   <p id="hardware" class="muted"></p>
+  <label for="thread-count">マルチ測定のスレッド数（1～256）</label><br>
+  <input id="thread-count" type="number" min="1" max="256" step="1" inputmode="numeric">
+  <button id="reset-thread-count" type="button">検出値に戻す</button>
   <div class="actions">
-    <button id="single-run" class="primary">シングル: N=10,000・3回</button>
-    <button id="multi-run" class="primary">マルチ: N=20,000・3回（スレッド自動検出）</button>
+    <button id="single-run" class="primary">シングル: N=20,000・3回（1スレッド）</button>
+    <button id="multi-run" class="primary">マルチ: N=20,000・3回</button>
     <button id="stop" disabled>停止</button>
     <button id="export-json">履歴をJSON出力</button>
     <button id="export-csv">履歴をCSV出力</button>
@@ -55,7 +58,7 @@ th{color:#b9c9dc}
   <legend>オンラインランキング</legend>
   <label for="ranking-mode">ランキング種別</label>
   <select id="ranking-mode">
-    <option value="single">シングル N=10,000</option>
+    <option value="single">シングル N=20,000（1スレッド）</option>
     <option value="multi">マルチ N=20,000</option>
   </select>
   <button id="refresh-ranking">ランキングを更新</button>
@@ -160,6 +163,8 @@ const output = document.querySelector('#out');
 const historyBody = document.querySelector('#history');
 const historyNote = document.querySelector('#history-note');
 const hardware = document.querySelector('#hardware');
+const threadCountInput = document.querySelector('#thread-count');
+const resetThreadCountButton = document.querySelector('#reset-thread-count');
 let workers = [];
 let cancelSearch = null;
 let history = [];
@@ -475,12 +480,27 @@ async function runBenchmark({ mode, modeLabel, limit, threadCount, repetitions }
   }
 }
 
-const detectedThreads = Number.isSafeInteger(navigator.hardwareConcurrency) && navigator.hardwareConcurrency > 0
+const reportedThreads = Number.isSafeInteger(navigator.hardwareConcurrency) && navigator.hardwareConcurrency > 0
   ? navigator.hardwareConcurrency
   : 1;
-hardware.textContent = `検出した論理コア数: ${detectedThreads}。マルチ測定ではこの数のスレッドを使います。`;
-singleRunButton.onclick = () => runBenchmark({ mode: 'single', modeLabel: 'シングル', limit: 10000n, threadCount: 1, repetitions: 3 });
-multiRunButton.onclick = () => runBenchmark({ mode: 'multi', modeLabel: 'マルチ', limit: 20000n, threadCount: detectedThreads, repetitions: 3 });
+const maxThreads = Number(threadCountInput.max);
+const detectedThreads = Math.min(reportedThreads, maxThreads);
+threadCountInput.value = String(detectedThreads);
+hardware.textContent = `ブラウザーの報告値: ${reportedThreads}。設定可能な上限は${maxThreads}スレッドです。`;
+resetThreadCountButton.onclick = () => {
+  threadCountInput.value = String(detectedThreads);
+};
+singleRunButton.onclick = () => runBenchmark({ mode: 'single', modeLabel: 'シングル', limit: 20000n, threadCount: 1, repetitions: 3 });
+multiRunButton.onclick = () => {
+  if (!threadCountInput.reportValidity()) return;
+  runBenchmark({
+    mode: 'multi',
+    modeLabel: 'マルチ',
+    limit: 20000n,
+    threadCount: Number(threadCountInput.value),
+    repetitions: 3
+  });
+};
 if (location.protocol === 'http:' || location.protocol === 'https:') {
   refreshRanking();
 } else {

@@ -35,4 +35,4 @@ The project name `42-benchmark` produces `https://42-benchmark.pages.dev` if tha
 
 For Git-connected deployments, set the build output directory to `public` and bind the D1 database as `DB` in the Pages project settings. Keep `RATE_LIMIT_SECRET` configured as a secret, not a plain-text variable.
 
-The ranking endpoint accepts only the fixed single (`N=10,000`) and multi (`N=20,000`) presets. It keeps the top 50 scores per mode, limits each IP to one submission every five minutes, and stores only a keyed hash of the IP for up to 24 hours to enforce that limit. CPU names and submitted scores are public. Scores are measured in the browser and are not tamper-proof.
+The ranking endpoint accepts only the fixed single (`N=20,000`, one thread) and multi (`N=20,000`) presets. It keeps the top 50 scores per mode, limits each IP to one submission every five minutes, and stores only a keyed hash of the IP for up to 24 hours to enforce that limit. CPU names and submitted scores are public. Scores are measured in the browser and are not tamper-proof.

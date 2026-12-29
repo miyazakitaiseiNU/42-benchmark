@@ -1,5 +1,5 @@
 const MODES = {
-  single: { range: 10000, repetitions: 3 },
+  single: { range: 20000, repetitions: 3 },
   multi: { range: 20000, repetitions: 3 }
 };
 const MAX_BODY_BYTES = 4096;
@@ -112,10 +112,10 @@ export async function onRequestGet({ request, env }) {
   const { results = [] } = await env.DB.prepare(`
     SELECT cpu_name, thread_count, average_rate, created_at
     FROM scores
-    WHERE mode = ?
+    WHERE mode = ? AND range_n = ?
     ORDER BY average_rate DESC, created_at ASC, id ASC
     LIMIT 50
-  `).bind(mode).all();
+  `).bind(mode, MODES[mode].range).all();
   return jsonResponse({
     scores: results.map(score => ({
       cpuName: score.cpu_name,
