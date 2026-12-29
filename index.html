@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>42 Benchmark</title>
+<style>
+body{font:16px system-ui;max-width:760px;margin:3rem auto;padding:0 20px;background:#101720;color:#eef}
+button,input{font:inherit;padding:10px;margin:8px 0}
+pre{white-space:pre-wrap}
+progress{width:100%}
+</style>
+<h1>Sum of Three Cubes: 42</h1>
+<p>x³ + y³ + z³ = 42　整数探索CPUベンチマーク</p>
+<label>探索範囲 ± <input id="n" type="number" value="5000" min="1" max="200000"></label><br>
+<label>スレッド数 <input id="threads" type="number" value="1" min="1" max="64"></label><br>
+<button id="run">ベンチマーク開始</button> <button id="stop" disabled>停止</button>
+<progress id="progress" value="0" max="1"></progress>
+<pre id="out" aria-live="polite">待機中</pre>
+<script>
+const workerCode=`let stopped=false;onmessage=e=>{const {n,start,end,buf}=e.data;const cubes=new BigInt64Array(buf);const map=new Map();for(let i=0;i<cubes.length;i++)map.set(cubes[i],i-n);let checks=0;let solutions=[];for(let x=start;x<end;x++){let a=cubes[x+n];for(let j=0;j<cubes.length;j++){let z=map.get(42n-a-cubes[j]);if(z!==undefined)solutions.push([x,j-n,z]);}checks+=cubes.length;if((x-start)%32===0)postMessage({type:'progress',delta:checks}),checks=0;}postMessage({type:'done',delta:checks,solutions});};`;
+let workers=[];
+const out=document.querySelector('#out'),run=document.querySelector('#run'),stop=document.querySelector('#stop'),progress=document.querySelector('#progress');
+stop.onclick=()=>{workers.forEach(w=>w.terminate());workers=[];run.disabled=false;stop.disabled=true;out.textContent+='\n停止しました';};
+run.onclick=()=>{let n=Number(document.querySelector('#n').value),t=Number(document.querySelector('#threads').value);if(!Number.isInteger(n)||n<1||n>200000||!Number.isInteger(t)||t<1||t>64){out.textContent='範囲は1～200000、スレッドは1～64にしてください';return;}run.disabled=true;stop.disabled=false;progress.value=0;out.textContent='準備中…';setTimeout(()=>{try{const count=2*n+1;const buf=new ArrayBuffer(count*8);const cubes=new BigInt64Array(buf);for(let i=-n;i<=n;i++)cubes[i+n]=BigInt(i)**3n;const url=URL.createObjectURL(new Blob([workerCode],{type:'text/javascript'}));let start=performance.now(),checks=0,done=0,solutions=[];for(let i=0;i<t;i++){let w=new Worker(url);workers.push(w);w.onmessage=e=>{checks+=e.data.delta;progress.value=checks/(count*count);if(e.data.solutions)solutions.push(...e.data.solutions);let sec=(performance.now()-start)/1000;out.textContent='探索回数: '+checks.toLocaleString()+'\n経過時間: '+sec.toFixed(3)+' 秒\n探索速度: '+Math.round(checks/sec).toLocaleString()+' checks/s';if(e.data.type==='done'&&++done===t){workers.forEach(w=>w.terminate());workers=[];URL.revokeObjectURL(url);run.disabled=false;stop.disabled=true;out.textContent+='\n解の数: '+solutions.length+'\n'+solutions.map(s=>s.join(', ')).join('\n');}};w.onerror=e=>{stop.onclick();out.textContent+='\nWorkerエラー: '+e.message;URL.revokeObjectURL(url);};let a=-n+Math.floor(i*count/t),b=-n+Math.floor((i+1)*count/t);w.postMessage({n,start:a,end:b,buf});}}catch(e){run.disabled=false;stop.disabled=true;out.textContent=String(e);}},30);};
+</script>
+</html>
