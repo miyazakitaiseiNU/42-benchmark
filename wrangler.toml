@@ -5,5 +5,5 @@ compatibility_date = "2026-12-29"
 [[d1_databases]]
 binding = "DB"
 database_name = "42-benchmark-ranking"
-database_id = "REPLACE_WITH_D1_DATABASE_ID"
+database_id = "def805e6-7362-49a9-af7d-04b6ea92c0d6"
 migrations_dir = "functions/migrations"
