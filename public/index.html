@@ -9,7 +9,8 @@ body{max-width:900px;margin:2.5rem auto;padding:0 20px}
 h1{margin-bottom:.25rem}
 .muted{color:#aab8ca}
 fieldset{border:1px solid #405064;border-radius:8px;margin:1.5rem 0;padding:1rem}
-button{font:inherit;padding:.6rem .75rem;border-radius:5px;border:1px solid #66788c;background:#182535;color:inherit}
+input,select,button{font:inherit;padding:.6rem .75rem;border-radius:5px;border:1px solid #66788c;background:#182535;color:inherit}
+input{width:min(100%,24rem)}
 button{cursor:pointer}
 button:disabled{opacity:.55;cursor:not-allowed}
 button.primary{background:#1769aa;border-color:#3188ce}
@@ -20,7 +21,7 @@ table{width:100%;border-collapse:collapse;margin:1rem 0}
 th,td{text-align:left;padding:.6rem;border-bottom:1px solid #405064}
 th{color:#b9c9dc}
 .table-wrap{overflow-x:auto}
-@media(max-width:600px){body{margin:1rem auto}}
+@media(max-width:600px){body{margin:1rem auto}input,select{box-sizing:border-box;width:100%}}
 </style>
 <h1>Sum of Three Cubes: 42</h1>
 <p class="muted">x³ + y³ + z³ = 42　整数探索CPUベンチマーク</p>
@@ -36,6 +37,34 @@ th{color:#b9c9dc}
     <button id="export-json">履歴をJSON出力</button>
     <button id="export-csv">履歴をCSV出力</button>
     <button id="clear-history">履歴を消去</button>
+  </div>
+</fieldset>
+
+<fieldset>
+  <legend>CPU名とランキング登録</legend>
+  <label for="cpu-name">CPU名（ランキングに公開されます）</label><br>
+  <input id="cpu-name" type="text" maxlength="80" autocomplete="off" placeholder="例: Ryzen 7 7800X3D">
+  <p class="muted">CPU名とスコアは公開されます。投稿制限のためIPアドレスのハッシュを最大24時間保存します。スコアは自己申告値です。</p>
+  <div class="actions">
+    <button id="submit-ranking" disabled>測定結果をランキングに登録</button>
+  </div>
+  <p id="ranking-submit-status" class="muted" aria-live="polite">測定完了後に登録できます。</p>
+</fieldset>
+
+<fieldset>
+  <legend>オンラインランキング</legend>
+  <label for="ranking-mode">ランキング種別</label>
+  <select id="ranking-mode">
+    <option value="single">シングル N=10,000</option>
+    <option value="multi">マルチ N=20,000</option>
+  </select>
+  <button id="refresh-ranking">ランキングを更新</button>
+  <p id="ranking-status" class="muted" aria-live="polite">読み込み中…</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>順位</th><th>CPU</th><th>スレッド</th><th>平均速度</th><th>登録日時</th></tr></thead>
+      <tbody id="ranking"></tbody>
+    </table>
   </div>
 </fieldset>
 
@@ -120,6 +149,12 @@ const singleRunButton = document.querySelector('#single-run');
 const multiRunButton = document.querySelector('#multi-run');
 const runButtons = [singleRunButton, multiRunButton];
 const stopButton = document.querySelector('#stop');
+const cpuNameInput = document.querySelector('#cpu-name');
+const submitRankingButton = document.querySelector('#submit-ranking');
+const rankingSubmitStatus = document.querySelector('#ranking-submit-status');
+const rankingModeSelect = document.querySelector('#ranking-mode');
+const rankingStatus = document.querySelector('#ranking-status');
+const rankingBody = document.querySelector('#ranking');
 const progress = document.querySelector('#progress');
 const output = document.querySelector('#out');
 const historyBody = document.querySelector('#history');
@@ -128,6 +163,7 @@ const hardware = document.querySelector('#hardware');
 let workers = [];
 let cancelSearch = null;
 let history = [];
+let latestRecord = null;
 
 const formatInteger = value => BigInt(value).toLocaleString('ja-JP');
 const formatRate = value => `${Math.round(value).toLocaleString('ja-JP')} checks/s`;
@@ -147,7 +183,7 @@ function renderHistory() {
     const row = document.createElement('tr');
     const values = [
       new Date(record.timestamp).toLocaleString('ja-JP'),
-      record.mode || '旧設定',
+      record.modeLabel || (record.mode === 'single' ? 'シングル' : record.mode === 'multi' ? 'マルチ' : record.mode || '旧設定'),
       `±${record.range}`,
       String(record.threads),
       formatRate(record.averageRate),
@@ -244,7 +280,7 @@ function downloadHistory(format) {
     mime = 'application/json';
     extension = 'json';
   } else {
-    const columns = ['timestamp', 'mode', 'range', 'threads', 'repetitions', 'checks', 'matches', 'elapsedMs', 'averageRate', 'fastestRate', 'slowestRate', 'browser'];
+    const columns = ['timestamp', 'mode', 'modeLabel', 'range', 'threads', 'repetitions', 'checks', 'matches', 'elapsedMs', 'averageRate', 'fastestRate', 'slowestRate', 'browser'];
     const quote = value => `"${String(value).replaceAll('"', '""')}"`;
     content = [columns.join(','), ...history.map(record => columns.map(column => quote(record[column] ?? '')).join(','))].join('\n');
     mime = 'text/csv;charset=utf-8';
@@ -258,8 +294,85 @@ function downloadHistory(format) {
   URL.revokeObjectURL(url);
 }
 
+function renderRanking(scores) {
+  rankingBody.replaceChildren();
+  for (const [index, score] of scores.entries()) {
+    const row = document.createElement('tr');
+    const values = [
+      String(index + 1),
+      score.cpuName,
+      String(score.threads),
+      formatRate(score.averageRate),
+      new Date(score.createdAt).toLocaleString('ja-JP')
+    ];
+    for (const value of values) {
+      const cell = document.createElement('td');
+      cell.textContent = value;
+      row.append(cell);
+    }
+    rankingBody.append(row);
+  }
+}
+
+async function refreshRanking() {
+  rankingStatus.textContent = 'ランキングを読み込み中…';
+  try {
+    const response = await fetch(`/api/scores?mode=${encodeURIComponent(rankingModeSelect.value)}`, {
+      headers: { Accept: 'application/json' }
+    });
+    const payload = await response.json();
+    if (!response.ok) throw new Error(payload.error || `HTTP ${response.status}`);
+    if (!Array.isArray(payload.scores)) throw new Error('ランキングデータの形式が正しくありません。');
+    renderRanking(payload.scores);
+    rankingStatus.textContent = payload.scores.length
+      ? `上位${payload.scores.length}件を表示しています。`
+      : 'まだ登録がありません。';
+  } catch (error) {
+    rankingStatus.textContent = `ランキングを読み込めませんでした: ${error.message}`;
+  }
+}
+
+async function submitLatestResult() {
+  if (!latestRecord) return;
+  const cpuName = cpuNameInput.value.trim();
+  if (!cpuName) {
+    rankingSubmitStatus.textContent = 'CPU名を入力してください。';
+    cpuNameInput.focus();
+    return;
+  }
+  submitRankingButton.disabled = true;
+  rankingSubmitStatus.textContent = 'ランキングに登録中…';
+  try {
+    const response = await fetch('/api/scores', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify({
+        mode: latestRecord.mode,
+        cpuName,
+        range: Number(latestRecord.range),
+        threads: latestRecord.threads,
+        repetitions: latestRecord.repetitions,
+        averageRate: latestRecord.averageRate,
+        fastestRate: latestRecord.fastestRate,
+        slowestRate: latestRecord.slowestRate
+      })
+    });
+    const payload = await response.json();
+    if (!response.ok) throw new Error(payload.error || `HTTP ${response.status}`);
+    rankingModeSelect.value = latestRecord.mode;
+    rankingSubmitStatus.textContent = 'ランキングに登録しました。';
+    await refreshRanking();
+  } catch (error) {
+    rankingSubmitStatus.textContent = `登録できませんでした: ${error.message}`;
+    submitRankingButton.disabled = false;
+  }
+}
+
 document.querySelector('#export-json').onclick = () => downloadHistory('json');
 document.querySelector('#export-csv').onclick = () => downloadHistory('csv');
+document.querySelector('#refresh-ranking').onclick = refreshRanking;
+rankingModeSelect.onchange = refreshRanking;
+submitRankingButton.onclick = submitLatestResult;
 document.querySelector('#clear-history').onclick = () => {
   try {
     localStorage.removeItem(HISTORY_KEY);
@@ -275,7 +388,7 @@ stopButton.onclick = () => {
   if (cancelSearch) cancelSearch();
 };
 
-async function runBenchmark({ mode, limit, threadCount, repetitions }) {
+async function runBenchmark({ mode, modeLabel, limit, threadCount, repetitions }) {
   const count = 2n * limit + 1n;
   const totalChecks = count * count * BigInt(repetitions);
   const rates = [];
@@ -285,8 +398,10 @@ async function runBenchmark({ mode, limit, threadCount, repetitions }) {
   const startedAt = performance.now();
   let workerUrl;
   setBusy(true);
+  latestRecord = null;
+  submitRankingButton.disabled = true;
   progress.value = 0;
-  output.textContent = `準備中…\nモード: ${mode}\n範囲: ±${formatInteger(limit)}\nスレッド: ${threadCount}\n測定回数: ${repetitions}`;
+  output.textContent = `準備中…\nモード: ${modeLabel}\n範囲: ±${formatInteger(limit)}\nスレッド: ${threadCount}\n測定回数: ${repetitions}`;
 
   try {
     workerUrl = URL.createObjectURL(new Blob([workerCode], { type: 'text/javascript' }));
@@ -321,6 +436,7 @@ async function runBenchmark({ mode, limit, threadCount, repetitions }) {
     const record = {
       timestamp: new Date().toISOString(),
       mode,
+      modeLabel,
       range: limit.toString(),
       threads: threadCount,
       repetitions,
@@ -333,6 +449,8 @@ async function runBenchmark({ mode, limit, threadCount, repetitions }) {
       browser: navigator.userAgent
     };
 
+    latestRecord = record;
+    submitRankingButton.disabled = false;
     let saved = true;
     try {
       saveHistory(record);
@@ -342,7 +460,7 @@ async function runBenchmark({ mode, limit, threadCount, repetitions }) {
       historyNote.textContent = `履歴を保存できませんでした: ${error.message}`;
     }
     progress.value = 1;
-    output.textContent = `完了\nモード: ${mode}\n範囲: ±${formatInteger(limit)}\nスレッド: ${threadCount}\n測定回数: ${repetitions}\n総探索回数: ${formatInteger(allChecks)}\n所要時間: ${formatDuration(elapsedMs)}\n平均スコア: ${formatRate(averageRate)}\n最高速度: ${formatRate(fastestRate)}\n最低速度: ${formatRate(slowestRate)}\n解の数: ${formatInteger(allMatches)}${comparison}\n履歴: ${saved ? '保存しました' : '保存できませんでした'}`;
+    output.textContent = `完了\nモード: ${modeLabel}\n範囲: ±${formatInteger(limit)}\nスレッド: ${threadCount}\n測定回数: ${repetitions}\n総探索回数: ${formatInteger(allChecks)}\n所要時間: ${formatDuration(elapsedMs)}\n平均スコア: ${formatRate(averageRate)}\n最高速度: ${formatRate(fastestRate)}\n最低速度: ${formatRate(slowestRate)}\n解の数: ${formatInteger(allMatches)}${comparison}\n履歴: ${saved ? '保存しました' : '保存できませんでした'}`;
     if (lastSamples.length) {
       output.textContent += `\nサンプル解（x, y, z）:\n${lastSamples.map(solution => solution.join(', ')).join('\n')}`;
     }
@@ -361,8 +479,13 @@ const detectedThreads = Number.isSafeInteger(navigator.hardwareConcurrency) && n
   ? navigator.hardwareConcurrency
   : 1;
 hardware.textContent = `検出した論理コア数: ${detectedThreads}。マルチ測定ではこの数のスレッドを使います。`;
-singleRunButton.onclick = () => runBenchmark({ mode: 'シングル', limit: 10000n, threadCount: 1, repetitions: 3 });
-multiRunButton.onclick = () => runBenchmark({ mode: 'マルチ', limit: 20000n, threadCount: detectedThreads, repetitions: 3 });
+singleRunButton.onclick = () => runBenchmark({ mode: 'single', modeLabel: 'シングル', limit: 10000n, threadCount: 1, repetitions: 3 });
+multiRunButton.onclick = () => runBenchmark({ mode: 'multi', modeLabel: 'マルチ', limit: 20000n, threadCount: detectedThreads, repetitions: 3 });
+if (location.protocol === 'http:' || location.protocol === 'https:') {
+  refreshRanking();
+} else {
+  rankingStatus.textContent = 'ランキングはCloudflare Pages上で利用できます。';
+}
 try {
   history = loadHistory();
   renderHistory();
