@@ -33,4 +33,4 @@ The project name `42-benchmark` produces `https://42-benchmark.pages.dev` if tha
 
 For Git-connected deployments, set the build output directory to `public` and bind the D1 database as `DB` in the Pages project settings.
 
-The benchmark range N can be set from 1 to 50,000. Single-thread and multi-thread rankings are kept separately for each N, with the top 50 scores per mode and range. CPU names and submitted scores are public. Scores are measured in the browser and are not tamper-proof.
+The benchmark uses fixed ranges: single-thread mode runs at N=10,000, and multi-thread mode runs at N=20,000. It keeps the top 50 scores for each mode. CPU names and submitted scores are public. Scores are measured in the browser and are not tamper-proof.
