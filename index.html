@@ -4,23 +4,399 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>42 Benchmark</title>
 <style>
-body{font:16px system-ui;max-width:760px;margin:3rem auto;padding:0 20px;background:#101720;color:#eef}
-button,input{font:inherit;padding:10px;margin:8px 0}
-pre{white-space:pre-wrap}
-progress{width:100%}
+:root{color-scheme:dark;font:16px system-ui,sans-serif;background:#101720;color:#eef}
+body{max-width:900px;margin:2.5rem auto;padding:0 20px}
+h1{margin-bottom:.25rem}
+.muted{color:#aab8ca}
+fieldset{border:1px solid #405064;border-radius:8px;margin:1.5rem 0;padding:1rem}
+label{display:inline-flex;flex-direction:column;gap:.35rem;margin:0 .9rem .75rem 0}
+input,button{font:inherit;padding:.6rem .75rem;border-radius:5px;border:1px solid #66788c;background:#182535;color:inherit}
+input{min-width:8rem}
+button{cursor:pointer}
+button:disabled{opacity:.55;cursor:not-allowed}
+button.primary{background:#1769aa;border-color:#3188ce}
+.actions{display:flex;flex-wrap:wrap;gap:.5rem;margin:.5rem 0}
+progress{width:100%;height:1.1rem;margin:.7rem 0}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#0b1118;border-radius:8px;padding:1rem;min-height:5rem}
+table{width:100%;border-collapse:collapse;margin:1rem 0}
+th,td{text-align:left;padding:.6rem;border-bottom:1px solid #405064}
+th{color:#b9c9dc}
+.table-wrap{overflow-x:auto}
+.notice{color:#ffd27a}
+@media(max-width:600px){body{margin:1rem auto}label{width:100%;margin-right:0}input{width:100%;box-sizing:border-box}}
 </style>
 <h1>Sum of Three Cubes: 42</h1>
-<p>x³ + y³ + z³ = 42　整数探索CPUベンチマーク</p>
-<label>探索範囲 ± <input id="n" type="number" value="5000" min="1" max="200000"></label><br>
-<label>スレッド数 <input id="threads" type="number" value="1" min="1" max="64"></label><br>
-<button id="run">ベンチマーク開始</button> <button id="stop" disabled>停止</button>
-<progress id="progress" value="0" max="1"></progress>
+<p class="muted">x³ + y³ + z³ = 42　整数探索CPUベンチマーク</p>
+
+<fieldset>
+  <legend>ベンチマーク設定</legend>
+  <label>探索範囲 ±N
+    <input id="range" type="text" inputmode="numeric" value="5000" autocomplete="off" spellcheck="false" aria-describedby="range-help">
+  </label>
+  <label>スレッド数
+    <input id="threads" type="number" value="1" min="1" max="64" step="1">
+  </label>
+  <label>測定回数
+    <input id="repetitions" type="number" value="3" min="1" max="20" step="1">
+  </label>
+  <p id="range-help" class="muted">正の整数を入力してください。範囲の数値上限はありません。大きい範囲ほど時間がかかります。</p>
+  <p id="hardware" class="muted"></p>
+  <div class="actions">
+    <button id="run" class="primary">ベンチマーク開始</button>
+    <button id="stop" disabled>停止</button>
+    <button id="export-json">履歴をJSON出力</button>
+    <button id="export-csv">履歴をCSV出力</button>
+    <button id="clear-history">履歴を消去</button>
+  </div>
+</fieldset>
+
+<progress id="progress" value="0" max="1" aria-label="ベンチマーク進捗"></progress>
 <pre id="out" aria-live="polite">待機中</pre>
+
+<section aria-labelledby="history-heading">
+  <h2 id="history-heading">測定履歴</h2>
+  <p id="history-note" class="muted">このブラウザーに保存されます。</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>日時</th><th>範囲 ±N</th><th>スレッド</th><th>平均速度</th><th>探索回数</th><th>解の数</th></tr></thead>
+      <tbody id="history"></tbody>
+    </table>
+  </div>
+</section>
+
 <script>
-const workerCode=`let stopped=false;onmessage=e=>{const {n,start,end,buf}=e.data;const cubes=new BigInt64Array(buf);const map=new Map();for(let i=0;i<cubes.length;i++)map.set(cubes[i],i-n);let checks=0;let solutions=[];for(let x=start;x<end;x++){let a=cubes[x+n];for(let j=0;j<cubes.length;j++){let z=map.get(42n-a-cubes[j]);if(z!==undefined)solutions.push([x,j-n,z]);}checks+=cubes.length;if((x-start)%32===0)postMessage({type:'progress',delta:checks}),checks=0;}postMessage({type:'done',delta:checks,solutions});};`;
-let workers=[];
-const out=document.querySelector('#out'),run=document.querySelector('#run'),stop=document.querySelector('#stop'),progress=document.querySelector('#progress');
-stop.onclick=()=>{workers.forEach(w=>w.terminate());workers=[];run.disabled=false;stop.disabled=true;out.textContent+='\n停止しました';};
-run.onclick=()=>{let n=Number(document.querySelector('#n').value),t=Number(document.querySelector('#threads').value);if(!Number.isInteger(n)||n<1||n>200000||!Number.isInteger(t)||t<1||t>64){out.textContent='範囲は1～200000、スレッドは1～64にしてください';return;}run.disabled=true;stop.disabled=false;progress.value=0;out.textContent='準備中…';setTimeout(()=>{try{const count=2*n+1;const buf=new ArrayBuffer(count*8);const cubes=new BigInt64Array(buf);for(let i=-n;i<=n;i++)cubes[i+n]=BigInt(i)**3n;const url=URL.createObjectURL(new Blob([workerCode],{type:'text/javascript'}));let start=performance.now(),checks=0,done=0,solutions=[];for(let i=0;i<t;i++){let w=new Worker(url);workers.push(w);w.onmessage=e=>{checks+=e.data.delta;progress.value=checks/(count*count);if(e.data.solutions)solutions.push(...e.data.solutions);let sec=(performance.now()-start)/1000;out.textContent='探索回数: '+checks.toLocaleString()+'\n経過時間: '+sec.toFixed(3)+' 秒\n探索速度: '+Math.round(checks/sec).toLocaleString()+' checks/s';if(e.data.type==='done'&&++done===t){workers.forEach(w=>w.terminate());workers=[];URL.revokeObjectURL(url);run.disabled=false;stop.disabled=true;out.textContent+='\n解の数: '+solutions.length+'\n'+solutions.map(s=>s.join(', ')).join('\n');}};w.onerror=e=>{stop.onclick();out.textContent+='\nWorkerエラー: '+e.message;URL.revokeObjectURL(url);};let a=-n+Math.floor(i*count/t),b=-n+Math.floor((i+1)*count/t);w.postMessage({n,start:a,end:b,buf});}}catch(e){run.disabled=false;stop.disabled=true;out.textContent=String(e);}},30);};
+const workerCode = `
+function floorCubeRoot(value) {
+  if (value < 0n) return -floorCubeRoot(-value);
+  if (value < 2n) return value;
+  const bits = value.toString(2).length;
+  let root = 1n << BigInt(Math.ceil(bits / 3));
+  while (true) {
+    const next = (2n * root + value / (root * root)) / 3n;
+    if (next >= root) break;
+    root = next;
+  }
+  while (root * root * root > value) root--;
+  while ((root + 1n) * (root + 1n) * (root + 1n) <= value) root++;
+  return root;
+}
+
+function exactCubeRoot(value) {
+  const negative = value < 0n;
+  const absolute = negative ? -value : value;
+  if (absolute <= 9007199254740991n) {
+    const estimate = BigInt(Math.round(Math.cbrt(Number(absolute))));
+    for (let root = estimate - 1n; root <= estimate + 1n; root++) {
+      if (root * root * root === absolute) return negative ? -root : root;
+    }
+    return null;
+  }
+  const root = floorCubeRoot(value);
+  return root * root * root === value ? root : null;
+}
+
+onmessage = ({ data }) => {
+  const { limit, start, end, threadCount } = data;
+  const count = 2n * limit + 1n;
+  let cubeMap = null;
+  if (count <= 25000n / BigInt(threadCount)) {
+    cubeMap = new Map();
+    for (let z = -limit; z <= limit; z++) cubeMap.set(z * z * z, z);
+  }
+  let checks = 0n;
+  let matches = 0n;
+  const samples = [];
+  for (let x = start; x < end; x++) {
+    const x3 = x * x * x;
+    for (let y = -limit; y <= limit; y++) {
+      const target = 42n - x3 - y * y * y;
+      const z = cubeMap ? cubeMap.get(target) : exactCubeRoot(target);
+      if (z !== null && z >= -limit && z <= limit) {
+        matches++;
+        if (samples.length < 20) samples.push([x.toString(), y.toString(), z.toString()]);
+      }
+      checks++;
+    }
+    if ((x - start + 1n) % 32n === 0n) {
+      postMessage({ type: 'progress', checks: checks.toString() });
+      checks = 0n;
+    }
+  }
+  postMessage({ type: 'done', checks: checks.toString(), matches: matches.toString(), samples });
+};
+`;
+
+const HISTORY_KEY = 'sum-cubes-42-benchmark-history-v1';
+const rangeInput = document.querySelector('#range');
+const threadsInput = document.querySelector('#threads');
+const repetitionsInput = document.querySelector('#repetitions');
+const runButton = document.querySelector('#run');
+const stopButton = document.querySelector('#stop');
+const progress = document.querySelector('#progress');
+const output = document.querySelector('#out');
+const historyBody = document.querySelector('#history');
+const historyNote = document.querySelector('#history-note');
+const hardware = document.querySelector('#hardware');
+let workers = [];
+let cancelSearch = null;
+let history = [];
+
+const formatInteger = value => BigInt(value).toLocaleString('ja-JP');
+const formatRate = value => `${Math.round(value).toLocaleString('ja-JP')} checks/s`;
+const formatDuration = value => `${(value / 1000).toFixed(3)} 秒`;
+
+function loadHistory() {
+  const stored = localStorage.getItem(HISTORY_KEY);
+  if (stored === null) return [];
+  const parsed = JSON.parse(stored);
+  if (!Array.isArray(parsed)) throw new Error('保存された履歴の形式が正しくありません。');
+  return parsed;
+}
+
+function renderHistory() {
+  historyBody.replaceChildren();
+  for (const record of history) {
+    const row = document.createElement('tr');
+    const values = [
+      new Date(record.timestamp).toLocaleString('ja-JP'),
+      `±${record.range}`,
+      String(record.threads),
+      formatRate(record.averageRate),
+      formatInteger(record.checks),
+      formatInteger(record.matches)
+    ];
+    for (const value of values) {
+      const cell = document.createElement('td');
+      cell.textContent = value;
+      row.append(cell);
+    }
+    historyBody.append(row);
+  }
+}
+
+function saveHistory(record) {
+  const nextHistory = [record, ...history].slice(0, 50);
+  localStorage.setItem(HISTORY_KEY, JSON.stringify(nextHistory));
+  history = nextHistory;
+  renderHistory();
+}
+
+function setBusy(busy) {
+  runButton.disabled = busy;
+  stopButton.disabled = !busy;
+  rangeInput.disabled = busy;
+  threadsInput.disabled = busy;
+  repetitionsInput.disabled = busy;
+}
+
+function startSearch(limit, threadCount, workerUrl, onProgress) {
+  return new Promise((resolve, reject) => {
+    const count = 2n * limit + 1n;
+    let completed = 0;
+    let checks = 0n;
+    let matches = 0n;
+    const samples = [];
+    let settled = false;
+
+    const finish = result => {
+      if (settled) return;
+      settled = true;
+      workers.forEach(worker => worker.terminate());
+      workers = [];
+      cancelSearch = null;
+      resolve(result);
+    };
+    const fail = error => {
+      if (settled) return;
+      settled = true;
+      workers.forEach(worker => worker.terminate());
+      workers = [];
+      cancelSearch = null;
+      reject(error);
+    };
+    cancelSearch = () => finish(null);
+
+    try {
+      for (let i = 0; i < threadCount; i++) {
+        const worker = new Worker(workerUrl);
+        workers.push(worker);
+        worker.onmessage = ({ data }) => {
+          checks += BigInt(data.checks || '0');
+          if (data.type === 'progress') {
+            onProgress(checks);
+            return;
+          }
+          matches += BigInt(data.matches);
+          for (const sample of data.samples) {
+            if (samples.length < 20) samples.push(sample);
+          }
+          completed++;
+          onProgress(checks);
+          if (completed === threadCount) finish({ checks, matches, samples, total: count * count });
+        };
+        worker.onerror = event => fail(new Error(`Worker エラー: ${event.message}`));
+        const start = -limit + count * BigInt(i) / BigInt(threadCount);
+        const end = -limit + count * BigInt(i + 1) / BigInt(threadCount);
+        worker.postMessage({ limit, start, end, threadCount });
+      }
+    } catch (error) {
+      fail(error);
+    }
+  });
+}
+
+function downloadHistory(format) {
+  if (!history.length) {
+    output.textContent = '出力できる測定履歴がありません。';
+    return;
+  }
+  let content;
+  let mime;
+  let extension;
+  if (format === 'json') {
+    content = JSON.stringify(history, null, 2);
+    mime = 'application/json';
+    extension = 'json';
+  } else {
+    const columns = ['timestamp', 'range', 'threads', 'repetitions', 'checks', 'matches', 'elapsedMs', 'averageRate', 'fastestRate', 'slowestRate', 'browser'];
+    const quote = value => `"${String(value).replaceAll('"', '""')}"`;
+    content = [columns.join(','), ...history.map(record => columns.map(column => quote(record[column] ?? '')).join(','))].join('\n');
+    mime = 'text/csv;charset=utf-8';
+    extension = 'csv';
+  }
+  const url = URL.createObjectURL(new Blob([content], { type: mime }));
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = `42-benchmark-history.${extension}`;
+  link.click();
+  URL.revokeObjectURL(url);
+}
+
+document.querySelector('#export-json').onclick = () => downloadHistory('json');
+document.querySelector('#export-csv').onclick = () => downloadHistory('csv');
+document.querySelector('#clear-history').onclick = () => {
+  try {
+    localStorage.removeItem(HISTORY_KEY);
+    history = [];
+    renderHistory();
+    historyNote.textContent = '履歴を消去しました。';
+  } catch (error) {
+    historyNote.textContent = `履歴を消去できませんでした: ${error.message}`;
+  }
+};
+
+stopButton.onclick = () => {
+  if (cancelSearch) cancelSearch();
+};
+
+runButton.onclick = async () => {
+  const rawLimit = rangeInput.value.trim();
+  const threadCount = Number(threadsInput.value);
+  const repetitions = Number(repetitionsInput.value);
+  if (!/^\d+$/.test(rawLimit) || BigInt(rawLimit) < 1n) {
+    output.textContent = '探索範囲には1以上の整数を入力してください。';
+    rangeInput.focus();
+    return;
+  }
+  if (!Number.isInteger(threadCount) || threadCount < 1 || threadCount > 64) {
+    output.textContent = 'スレッド数は1～64の整数を入力してください。';
+    threadsInput.focus();
+    return;
+  }
+  if (!Number.isInteger(repetitions) || repetitions < 1 || repetitions > 20) {
+    output.textContent = '測定回数は1～20の整数を入力してください。';
+    repetitionsInput.focus();
+    return;
+  }
+
+  const limit = BigInt(rawLimit);
+  const count = 2n * limit + 1n;
+  const actualThreads = count < BigInt(threadCount) ? Number(count) : threadCount;
+  const totalChecks = count * count * BigInt(repetitions);
+  const rates = [];
+  let allChecks = 0n;
+  let allMatches = 0n;
+  let lastSamples = [];
+  const startedAt = performance.now();
+  let workerUrl;
+  setBusy(true);
+  progress.value = 0;
+  output.textContent = `準備中…\n範囲: ±${formatInteger(limit)}\nスレッド: ${actualThreads}\n測定回数: ${repetitions}`;
+
+  try {
+    workerUrl = URL.createObjectURL(new Blob([workerCode], { type: 'text/javascript' }));
+    for (let repetition = 1; repetition <= repetitions; repetition++) {
+      const passStartedAt = performance.now();
+      output.textContent = `測定 ${repetition}/${repetitions}\n${output.textContent.split('\n').slice(1, 4).join('\n')}`;
+      const result = await startSearch(limit, actualThreads, workerUrl, passChecks => {
+        const completedChecks = allChecks + passChecks;
+        progress.value = Number(completedChecks * 10000n / totalChecks) / 10000;
+        const elapsed = (performance.now() - startedAt) / 1000;
+        output.textContent = `測定 ${repetition}/${repetitions}\n探索回数: ${formatInteger(completedChecks)} / ${formatInteger(totalChecks)}\n経過時間: ${elapsed.toFixed(3)} 秒\n探索速度: ${formatRate(Number(completedChecks) / elapsed)}`;
+      });
+      if (result === null) {
+        output.textContent += '\n中止しました。未完了の測定は履歴に保存されません。';
+        return;
+      }
+      const elapsedMs = performance.now() - passStartedAt;
+      allChecks += result.checks;
+      allMatches = result.matches;
+      lastSamples = result.samples;
+      rates.push(Number(result.checks) / (elapsedMs / 1000));
+    }
+
+    const elapsedMs = performance.now() - startedAt;
+    const averageRate = rates.reduce((sum, rate) => sum + rate, 0) / rates.length;
+    const fastestRate = Math.max(...rates);
+    const slowestRate = Math.min(...rates);
+    const previous = history[0];
+    const comparison = previous && previous.averageRate > 0
+      ? `\n前回比: ${((averageRate / previous.averageRate - 1) * 100).toFixed(1)}%`
+      : '';
+    const record = {
+      timestamp: new Date().toISOString(),
+      range: limit.toString(),
+      threads: actualThreads,
+      repetitions,
+      checks: allChecks.toString(),
+      matches: allMatches.toString(),
+      elapsedMs: Math.round(elapsedMs),
+      averageRate,
+      fastestRate,
+      slowestRate,
+      browser: navigator.userAgent
+    };
+
+    let saved = true;
+    try {
+      saveHistory(record);
+      historyNote.textContent = 'このブラウザーに最大50件保存されます。';
+    } catch (error) {
+      saved = false;
+      historyNote.textContent = `履歴を保存できませんでした: ${error.message}`;
+    }
+    progress.value = 1;
+    output.textContent = `完了\n範囲: ±${formatInteger(limit)}\nスレッド: ${actualThreads} / ${navigator.hardwareConcurrency || '不明'} 論理コア\n測定回数: ${repetitions}\n総探索回数: ${formatInteger(allChecks)}\n所要時間: ${formatDuration(elapsedMs)}\n平均スコア: ${formatRate(averageRate)}\n最高速度: ${formatRate(fastestRate)}\n最低速度: ${formatRate(slowestRate)}\n解の数: ${formatInteger(allMatches)}${comparison}\n履歴: ${saved ? '保存しました' : '保存できませんでした'}`;
+    if (lastSamples.length) {
+      output.textContent += `\nサンプル解（x, y, z）:\n${lastSamples.map(solution => solution.join(', ')).join('\n')}`;
+    }
+  } catch (error) {
+    output.textContent = `ベンチマークに失敗しました: ${error.message}`;
+  } finally {
+    if (workerUrl) URL.revokeObjectURL(workerUrl);
+    workers.forEach(worker => worker.terminate());
+    workers = [];
+    cancelSearch = null;
+    setBusy(false);
+  }
+};
+
+hardware.textContent = `このブラウザーが報告する論理コア数: ${navigator.hardwareConcurrency || '不明'}。スレッドは最大64まで指定できます。`;
+try {
+  history = loadHistory();
+  renderHistory();
+} catch (error) {
+  historyNote.textContent = `保存済み履歴を読み込めませんでした: ${error.message}`;
+}
 </script>
 </html>
